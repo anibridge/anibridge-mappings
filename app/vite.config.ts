@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 const serveLocalData = (): Plugin => ({
   name: "serve-local-data",
   configureServer(server) {
-    const dataDir = resolve(__dirname, "../data/out");
+    const dataDir = resolve(import.meta.dirname, "../data/out");
     server.middlewares.use("/data/", (req, res, next) => {
       const fileName = req.url?.split("?")[0]?.replace(/^\//, "") ?? "";
       if (!fileName || fileName.includes("..")) return next();
