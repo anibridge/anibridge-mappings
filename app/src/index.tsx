@@ -15,7 +15,8 @@ type MappingsPayload = {
 };
 
 let mappingsPromise: Promise<MappingsPayload> | null = null;
-type SourceIndex = Map<string, Map<string, Map<string, string>>>;
+type IndexedSource = { descriptor: string; rangeCount: number };
+type SourceIndex = Map<string, Map<string, Map<string, IndexedSource>>>;
 let sourceIndexPromise: Promise<SourceIndex> | null = null;
 
 const isDev = () => {
@@ -29,9 +30,10 @@ const isDev = () => {
 const normalizeText = (value: string | undefined) =>
   (value ?? "").trim().toLowerCase();
 
-const toNumber = (value: string | undefined, fallback: number) => {
+const toInteger = (value: string | undefined, fallback: number) => {
+  if (!value?.trim()) return fallback;
   const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
+  return Number.isFinite(parsed) ? Math.trunc(parsed) : fallback;
 };
 
 const getMappings = async (): Promise<MappingsPayload> => {
@@ -121,6 +123,17 @@ const mappingsRoute = createRoute({
   },
 });
 
+const countRanges = (targets: MappingsPayload[string]) => {
+  let count = 0;
+  for (const [target, ranges] of Object.entries(targets)) {
+    if (target.startsWith("$")) continue;
+    for (const key of Object.keys(ranges)) {
+      if (!key.startsWith("$")) count += 1;
+    }
+  }
+  return count;
+};
+
 const getSourceIndex = async () => {
   if (!sourceIndexPromise) {
     sourceIndexPromise = (async () => {
@@ -147,7 +160,10 @@ const getSourceIndex = async () => {
           idMap.set(idKey, scopeMap);
         }
         if (!scopeMap.has(scopeKey)) {
-          scopeMap.set(scopeKey, source);
+          scopeMap.set(scopeKey, {
+            descriptor: source,
+            rangeCount: countRanges(mappings[source]),
+          });
         }
       }
 
@@ -166,8 +182,8 @@ app.openapi(mappingsRoute, async (c) => {
   const providerQuery = normalizeText(query.provider);
   const idQuery = normalizeText(query.id);
   const scopeQuery = normalizeText(query.scope);
-  const limit = Math.max(1, Math.min(toNumber(query.limit, 50), 1000));
-  const offset = Math.max(0, toNumber(query.offset, 0));
+  const limit = Math.max(1, Math.min(toInteger(query.limit, 50), 1000));
+  const offset = Math.max(0, toInteger(query.offset, 0));
 
   const mappings = await getMappings();
   const index = await getSourceIndex();
@@ -175,61 +191,42 @@ app.openapi(mappingsRoute, async (c) => {
   let total = 0;
   let added = 0;
 
-  const addEntry = (
-    source: string,
-    target: string,
-    key: string,
-    value: string,
-  ) => {
-    if (total >= offset && added < limit) {
-      const sourceBucket = (response[source] ??= {});
-      const targetBucket = (sourceBucket[target] ??= {});
-      targetBucket[key] = value;
-      added += 1;
-    }
-    total += 1;
-  };
-
-  const forEachSource = (callback: (source: string) => void) => {
-    if (providerQuery) {
-      const idMap = index.get(providerQuery);
-      if (!idMap) return;
-      if (idQuery) {
-        const scopeMap = idMap.get(idQuery);
-        if (!scopeMap) return;
-        if (scopeQuery) {
-          const source = scopeMap.get(scopeQuery);
-          if (source) callback(source);
-          return;
-        }
-        for (const source of scopeMap.values()) callback(source);
-        return;
-      }
-      for (const scopeMap of idMap.values()) {
-        for (const source of scopeMap.values()) callback(source);
-      }
-      return;
-    }
-    for (const idMap of index.values()) {
-      for (const scopeMap of idMap.values()) {
-        for (const source of scopeMap.values()) callback(source);
-      }
-    }
-  };
-
-  forEachSource((source) => {
-    if (source.startsWith("$")) return;
-    const targets = mappings[source];
-    if (!targets) return;
-    for (const [target, entries] of Object.entries(targets)) {
+  const appendRanges = (source: string, skip: number) => {
+    for (const [target, entries] of Object.entries(mappings[source])) {
       if (target.startsWith("$")) continue;
       for (const [key, value] of Object.entries(entries)) {
         if (key.startsWith("$")) continue;
-        addEntry(source, target, key, value);
-        if (added >= limit && total >= offset + limit) return;
+        if (skip > 0) {
+          skip -= 1;
+          continue;
+        }
+
+        const sourceBucket = (response[source] ??= {});
+        const targetBucket = (sourceBucket[target] ??= {});
+        targetBucket[key] = value;
+        added += 1;
+        if (added >= limit) return;
       }
     }
-  });
+  };
+
+  const idMaps = providerQuery ? [index.get(providerQuery)] : index.values();
+  for (const idMap of idMaps) {
+    if (!idMap) continue;
+    const scopeMaps = idQuery ? [idMap.get(idQuery)] : idMap.values();
+    for (const scopeMap of scopeMaps) {
+      if (!scopeMap) continue;
+      const sources = scopeQuery ? [scopeMap.get(scopeQuery)] : scopeMap.values();
+      for (const source of sources) {
+        if (!source) continue;
+        const start = total;
+        total += source.rangeCount;
+        if (source.rangeCount > 0 && total > offset && added < limit) {
+          appendRanges(source.descriptor, Math.max(0, offset - start));
+        }
+      }
+    }
+  }
 
   return c.json({
     pagination: { limit, offset, total, returned: added },
