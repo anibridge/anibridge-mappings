@@ -17264,6 +17264,11 @@ tvdb_show:451479:s3: # Ranma 1/2 season 3 (2026)
     "1-12": "1-12"
   tmdb_show:259140:s1:
     "1-12": "25-36"
+tvdb_show:453694:s2: #  A Wild Last Boss Appeared! Season
+  anilist:204389:
+    "1-12": "1-12"
+  mal:63140:
+    "1-12": "1-12"
 tvdb_show:473516:s1:
   mal:63396:
     "1-3": "1-3"
