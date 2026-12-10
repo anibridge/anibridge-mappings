@@ -15,7 +15,7 @@ No authentication required.
 
 ## Request
 
-Uses batched GraphQL multi-alias queries. Each HTTP request contains up to 40 page aliases, each page requesting up to 50 IDs.
+Uses batched GraphQL multi-alias queries. Each HTTP request contains up to 15 page aliases, each page requesting up to 50 IDs.
 
 ```graphql
 query ($perPage: Int!, $ids_1: [Int!]!, $ids_2: [Int!]!, ...) {
@@ -31,7 +31,6 @@ query ($perPage: Int!, $ids_1: [Int!]!, $ids_2: [Int!]!, ...) {
         english
         native
       }
-      synonyms
     }
   }
   batch2: Page(page: 1, perPage: $perPage) {
@@ -43,7 +42,7 @@ query ($perPage: Int!, $ids_1: [Int!]!, $ids_2: [Int!]!, ...) {
 
 **Variables**:
 
-- `perPage`: always `50` (constant `BATCH_SIZE`)
+- `perPage`: IDs per page (default and maximum: `50`)
 - `ids_N`: array of integer AniList IDs per page
 
 ## Response
@@ -63,8 +62,7 @@ query ($perPage: Int!, $ids_1: [Int!]!, $ids_2: [Int!]!, ...) {
             "romaji": "Cowboy Bebop",
             "english": "Cowboy Bebop",
             "native": "カウボーイビバップ"
-          },
-          "synonyms": ["카우보이 비밥", "Kowboj Bebop"]
+          }
         }
       ]
     }
@@ -84,17 +82,18 @@ query ($perPage: Int!, $ids_1: [Int!]!, $ids_2: [Int!]!, ...) {
 | `title.romaji`  | `string \| null` | Romanized title                                                     |
 | `title.english` | `string \| null` | English title                                                       |
 | `title.native`  | `string \| null` | Native language title                                               |
-| `synonyms`      | `string[]`       | Alternative titles                                                  |
 
 ## Rate Limiting
+
+Each `Page` alias counts toward the 30-per-minute limit. Full batches are spaced at least 31 seconds apart.
 
 HTTP 429 responses are handled by reading the `Retry-After` header and sleeping `Retry-After + 1` seconds.
 
 ## How Data Is Used
 
-- `format` determines `SourceType`: `MOVIE` → `SourceType.MOVIE`, everything else → `SourceType.TV`
-- `episodes` becomes the episode count metadata
-- Titles are collected from `romaji`, `english`, `native`, and `synonyms`
+- `format` determines `SourceType`: `MOVIE` and `MUSIC` map to movie; `TV`, `TV_SHORT`, `OVA`, `ONA`, and `SPECIAL` map to TV
+- `episodes` becomes the episode count metadata when positive
+- Titles are collected from `romaji`, `english`, and `native`
 - `seasonYear` is stored as start year metadata
 - `duration` is stored as runtime in minutes
 - Scope is always `None` (no per-season breakdown)

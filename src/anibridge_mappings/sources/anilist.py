@@ -17,6 +17,8 @@ class AnilistSource(CachedMetadataSource):
 
     API_URL = "https://graphql.anilist.co"
     BATCH_SIZE = 50
+    PAGES_PER_REQUEST = 15
+    RATE_LIMIT_PER_MINUTE = 30
     CACHE_VERSION = 4
 
     provider_key = "anilist"
@@ -29,7 +31,7 @@ class AnilistSource(CachedMetadataSource):
             batch_size (int): Maximum IDs per AniList page query.
         """
         super().__init__(concurrency=1)
-        self._batch_size = max(1, batch_size)
+        self._batch_size = min(self.BATCH_SIZE, max(1, batch_size))
 
     def _session_kwargs(self) -> dict[str, Any]:
         """Return aiohttp session settings for AniList requests."""
@@ -39,6 +41,31 @@ class AnilistSource(CachedMetadataSource):
                 "Accept": "application/json",
             }
         }
+
+    async def _request_pages(
+        self, session: aiohttp.ClientSession, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Fetch the requested pages, backing off and retrying on HTTP 429."""
+        while True:
+            async with session.post(self.API_URL, json=payload) as response:
+                if response.status != 429:
+                    if response.status >= 400:
+                        log.error(
+                            "AniList HTTP %d: %s",
+                            response.status,
+                            (await response.text())[:500],
+                        )
+                    response.raise_for_status()
+                    raw = await response.json()
+                    data = raw.get("data")
+                    if raw.get("errors") or not isinstance(data, dict):
+                        detail = raw.get("errors") or "missing data"
+                        raise RuntimeError(f"AniList GraphQL request failed: {detail}")
+                    return data
+
+                retry = int(response.headers.get("Retry-After", "60")) + 1
+            log.warning("AniList rate limit hit; sleeping %s seconds", retry)
+            await asyncio.sleep(retry)
 
     async def _fetch_missing(
         self,
@@ -57,9 +84,9 @@ class AnilistSource(CachedMetadataSource):
             for i in range(0, len(base_ids), self._batch_size)
         ]
 
-        # How many `Page` aliases to pack into a single HTTP request.
-        # Each alias corresponds to one simple batch.
-        pages_per_request = 40
+        # Each Page alias costs one rate-limit unit. Keep a request to half of
+        # the current minute's quota so two full batches fit in the window.
+        pages_per_request = self.PAGES_PER_REQUEST
 
         results: list[tuple[str, dict[str | None, SourceMeta] | None, bool]] = []
 
@@ -95,7 +122,6 @@ class AnilistSource(CachedMetadataSource):
                                     english
                                     native
                                 }}
-                                synonyms
                             }}
                         }}
                         """
@@ -112,26 +138,16 @@ class AnilistSource(CachedMetadataSource):
                     "variables": variables,
                 }
 
-                # Single HTTP request with basic rate-limit handling.
-                while True:
-                    async with session.post(self.API_URL, json=payload) as response:
-                        if response.status == 429:
-                            retry = int(response.headers.get("Retry-After", "60"))
-                            log.warning(
-                                "AniList rate limit hit; sleeping %s seconds", retry
-                            )
-                            await asyncio.sleep(retry + 1)
-                            continue
-                        response.raise_for_status()
-                        raw: dict[str, Any] = await response.json()
-                    break
-
-                data = raw.get("data", {}) or {}
+                data = await self._request_pages(session, payload)
 
                 # For each alias/batch, map IDs back to entries and build SourceMeta.
                 for idx, batch in enumerate(multi_batches):
                     alias = f"batch{idx + 1}"
-                    media_entries = data.get(alias, {}).get("media", []) or []
+                    page = data.get(alias)
+                    if not isinstance(page, dict) or not isinstance(
+                        media_entries := page.get("media"), list
+                    ):
+                        raise RuntimeError(f"AniList response is missing {alias}.media")
 
                     by_id = {
                         str(entry["id"]): entry
@@ -178,5 +194,12 @@ class AnilistSource(CachedMetadataSource):
                             scope_meta = None
 
                         results.append((entry_id, scope_meta, True))
+
+                if start + len(multi_batches) < len(simple_batches):
+                    # Pace by the cost of the completed request, not by POST count.
+                    # Add one second of headroom for the server's rate-limit window.
+                    await asyncio.sleep(
+                        60 * len(multi_batches) / self.RATE_LIMIT_PER_MINUTE + 1
+                    )
 
         return results
