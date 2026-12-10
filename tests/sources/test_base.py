@@ -1,7 +1,7 @@
 import asyncio
-import contextlib
 
 import orjson
+import pytest
 
 from anibridge_mappings.core.graph import IdMappingGraph
 from anibridge_mappings.core.meta import SourceMeta, SourceType
@@ -26,16 +26,14 @@ class DummyCachedSource(CachedMetadataSource):
         ]
 
 
-def test_cached_metadata_source_collect_metadata_roundtrip(tmp_path) -> None:
-    CachedMetadataSource.DATA_DIR = tmp_path
+def test_cached_metadata_source_collect_metadata_roundtrip() -> None:
     source = DummyCachedSource()
 
     id_graph = IdMappingGraph()
     id_graph.add_edge(("dummy", "1", None), ("other", "2", None))
 
-    # Collecting before prepare should fail.
-    with contextlib.suppress(RuntimeError):
-        _ = source._ensure_prepared()
+    with pytest.raises(RuntimeError, match="not initialized"):
+        asyncio.run(source.collect_metadata(id_graph))
 
     asyncio.run(source.prepare())
     store = asyncio.run(source.collect_metadata(id_graph))
@@ -48,8 +46,7 @@ def test_cached_metadata_source_collect_metadata_roundtrip(tmp_path) -> None:
     assert "1" in cache
 
 
-def test_cached_metadata_eligible_ids_and_cache_path(tmp_path) -> None:
-    CachedMetadataSource.DATA_DIR = tmp_path
+def test_cached_metadata_eligible_ids_and_cache_path() -> None:
     source = DummyCachedSource()
 
     id_graph = IdMappingGraph()
@@ -60,8 +57,7 @@ def test_cached_metadata_eligible_ids_and_cache_path(tmp_path) -> None:
     assert source.cache_path.name == "dummy.json"
 
 
-def test_cached_metadata_loads_versioned_payload(tmp_path) -> None:
-    CachedMetadataSource.DATA_DIR = tmp_path
+def test_cached_metadata_loads_versioned_payload() -> None:
     source = DummyCachedSource()
 
     payload = {

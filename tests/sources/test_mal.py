@@ -2,7 +2,6 @@ import asyncio
 
 from anibridge_mappings.core.graph import IdMappingGraph
 from anibridge_mappings.core.meta import SourceMeta, SourceType
-from anibridge_mappings.sources.base import CachedMetadataSource
 from anibridge_mappings.sources.mal import MalSource
 
 
@@ -48,11 +47,7 @@ class _FakeSession:
         return self._post_responses.pop(0)
 
 
-def test_mal_prepare_fetches_rankings_and_parses_metadata(
-    monkeypatch,
-    tmp_path,
-) -> None:
-    CachedMetadataSource.DATA_DIR = tmp_path
+def test_mal_prepare_fetches_rankings_and_parses_metadata(monkeypatch) -> None:
     source = MalSource()
 
     responses = _FakeSession(
@@ -162,11 +157,7 @@ def test_mal_prepare_fetches_rankings_and_parses_metadata(
     assert meta_3[None].type is SourceType.TV
 
 
-def test_mal_prepare_uses_default_client_id_when_env_is_blank(
-    monkeypatch,
-    tmp_path,
-) -> None:
-    CachedMetadataSource.DATA_DIR = tmp_path
+def test_mal_prepare_uses_default_client_id_when_env_is_blank(monkeypatch) -> None:
     source = MalSource()
     monkeypatch.setenv("MAL_CLIENT_ID", "")
 
@@ -194,8 +185,7 @@ def test_mal_prepare_uses_default_client_id_when_env_is_blank(
     }
 
 
-def test_mal_collect_metadata_uses_cached_entries_and_marks_misses(tmp_path) -> None:
-    CachedMetadataSource.DATA_DIR = tmp_path
+def test_mal_collect_metadata_uses_cached_entries_and_marks_misses() -> None:
     source = MalSource()
     source._cache = {
         "11": {None: SourceMeta(type=SourceType.TV, episodes=13)},
