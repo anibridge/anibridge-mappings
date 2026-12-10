@@ -319,19 +319,17 @@ def ordered_payload(d: dict[str, Any]) -> dict[str, Any]:
 
         inner: dict[str, Any] = {}
         for target_key in sorted(
-            value.keys(), key=lambda k: provider_scope_sort_key(k)
+            (key for key in value if isinstance(key, str)),
+            key=provider_scope_sort_key,
         ):
-            if not isinstance(target_key, str):
-                continue
             ranges = value[target_key]
             if isinstance(ranges, dict):
-                sorted_ranges = dict(
+                inner[target_key] = dict(
                     sorted(
-                        ranges.items(),
+                        ((k, v) for k, v in ranges.items() if isinstance(k, str)),
                         key=lambda item: _range_sort_key(item[0]),
                     )
                 )
-                inner[target_key] = sorted_ranges
             else:
                 inner[target_key] = ranges
         items.append((key, inner))

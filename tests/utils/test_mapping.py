@@ -61,6 +61,15 @@ def test_ordered_payload_sorts_descriptors_and_ranges() -> None:
     assert keys[1:] == sorted(keys[1:], key=provider_scope_sort_key)
 
 
+def test_ordered_payload_discards_non_string_nested_keys_before_sorting() -> None:
+    payload = {"mal:10": {2: {"1": "1"}, "anidb:1:R": {"10": "2", 1: "1", "2": "1"}}}
+
+    targets = ordered_payload(payload)["mal:10"]
+
+    assert list(targets) == ["anidb:1:R"]
+    assert list(targets["anidb:1:R"].items()) == [("2", "1"), ("10", "2")]
+
+
 def test_build_source_target_map_with_same_source_target_node() -> None:
     """Test that self-loops are skipped."""
     graph = EpisodeMappingGraph()
